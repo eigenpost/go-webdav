@@ -73,6 +73,8 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case "REPORT":
 		err = h.handleReport(w, r)
+	case "MKCALENDAR":
+		err = h.handleMkcalendar(w, r)
 	default:
 		b := backend{
 			Backend: h.Backend,
@@ -97,8 +99,10 @@ func (h *Handler) handleReport(w http.ResponseWriter, r *http.Request) error {
 		return h.handleQuery(r, w, report.Query)
 	} else if report.Multiget != nil {
 		return h.handleMultiget(r.Context(), w, report.Multiget)
+	} else if report.SyncCollection != nil {
+		return h.handleSyncCollection(r, w, report.SyncCollection)
 	}
-	return internal.HTTPErrorf(http.StatusBadRequest, "caldav: expected calendar-query or calendar-multiget element in REPORT request")
+	return internal.HTTPErrorf(http.StatusBadRequest, "caldav: expected calendar-query, calendar-multiget or sync-collection element in REPORT request")
 }
 
 func decodeParamFilter(el *paramFilter) (*ParamFilter, error) {
@@ -318,7 +322,7 @@ func (b *backend) Options(r *http.Request) (caps []string, allow []string, err e
 	caps = []string{"calendar-access"}
 
 	if b.resourceTypeAtPath(r.URL.Path) != resourceTypeCalendarObject {
-		return caps, []string{http.MethodOptions, "PROPFIND", "REPORT", "DELETE", "MKCOL"}, nil
+		return caps, []string{http.MethodOptions, "PROPFIND", "PROPPATCH", "REPORT", "DELETE", "MKCOL", "MKCALENDAR"}, nil
 	}
 
 	var dataReq CalendarCompRequest
@@ -570,6 +574,8 @@ func (b *backend) propFindCalendar(ctx context.Context, propfind *internal.PropF
 		})
 	}
 
+	b.syncProps(cal, props)
+
 	// TODO: CALDAV:calendar-timezone, CALDAV:supported-calendar-component-set, CALDAV:min-date-time, CALDAV:max-date-time, CALDAV:max-instances, CALDAV:max-attendees-per-instance
 
 	return internal.NewPropFindResponse(cal.Path, propfind, props)
@@ -661,9 +667,12 @@ func (b *backend) propFindAllCalendarObjects(ctx context.Context, propfind *inte
 }
 
 func (b *backend) PropPatch(r *http.Request, update *internal.PropertyUpdate) (*internal.Response, error) {
+	if updater, ok := b.Backend.(CalendarUpdater); ok && b.resourceTypeAtPath(r.URL.Path) == resourceTypeCalendar {
+		return b.propPatchCalendar(r, update, updater)
+	}
+
 	resp := internal.NewOKResponse(r.URL.Path)
 
-	// TODO: support PROPPATCH for calendars
 	for _, set := range update.Set {
 		for _, raw := range set.Prop.Raw {
 			xmlName, ok := raw.XMLName()
@@ -747,6 +756,9 @@ func (b *backend) Put(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (b *backend) Delete(r *http.Request) error {
+	if deleter, ok := b.Backend.(CalendarDeleter); ok && b.resourceTypeAtPath(r.URL.Path) == resourceTypeCalendar {
+		return deleter.DeleteCalendar(r.Context(), r.URL.Path)
+	}
 	return b.Backend.DeleteCalendarObject(r.Context(), r.URL.Path)
 }
 
@@ -769,7 +781,8 @@ func (b *backend) Mkcol(r *http.Request) error {
 			return internal.HTTPErrorf(http.StatusBadRequest, "carddav: unexpected resource type")
 		}
 		cal.Name = m.DisplayName
-		// TODO ...
+		cal.Description = m.Description
+		cal.Color = m.Color
 	}
 
 	return b.Backend.CreateCalendar(r.Context(), &cal)

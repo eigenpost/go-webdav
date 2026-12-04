@@ -224,8 +224,9 @@ type calendarDataResp struct {
 }
 
 type reportReq struct {
-	Query    *calendarQuery
-	Multiget *calendarMultiget
+	Query          *calendarQuery
+	Multiget       *calendarMultiget
+	SyncCollection *internal.SyncCollectionQuery
 	// TODO: CALDAV:free-busy-query
 }
 
@@ -238,6 +239,9 @@ func (r *reportReq) UnmarshalXML(d *xml.Decoder, start xml.StartElement) error {
 	case calendarMultigetName:
 		r.Multiget = &calendarMultiget{}
 		v = r.Multiget
+	case syncCollectionName:
+		r.SyncCollection = &internal.SyncCollectionQuery{}
+		v = r.SyncCollection
 	default:
 		return fmt.Errorf("caldav: unsupported REPORT root %q %q", start.Name.Space, start.Name.Local)
 	}
@@ -249,5 +253,7 @@ type mkcolReq struct {
 	XMLName      xml.Name              `xml:"DAV: mkcol"`
 	ResourceType internal.ResourceType `xml:"set>prop>resourcetype"`
 	DisplayName  string                `xml:"set>prop>displayname"`
+	Description  string                `xml:"set>prop>calendar-description"`
+	Color        string                `xml:"set>prop>calendar-color"`
 	// TODO this could theoretically contain all addressbook properties?
 }
