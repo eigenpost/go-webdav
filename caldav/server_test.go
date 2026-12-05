@@ -312,3 +312,55 @@ func TestDeleteCalendarObjectIfMatch(t *testing.T) {
 		}
 	}
 }
+
+type createRecorder struct {
+	testBackend
+	created *[]Calendar
+}
+
+func (c createRecorder) CreateCalendar(ctx context.Context, cal *Calendar) error {
+	*c.created = append(*c.created, *cal)
+	for _, name := range cal.SupportedComponentSet {
+		if name == "VEVENT" {
+			return nil
+		}
+	}
+	if len(cal.SupportedComponentSet) == 0 {
+		return nil
+	}
+	return NewPreconditionError(PreconditionSupportedCalendarComponent)
+}
+
+// MKCALENDAR passes the components the client asks for, so a backend that keeps events alone can
+// refuse a task list (iOS makes one with VTODO only) instead of creating a calendar the client then
+// doesn't recognise and makes again.
+func TestMkcalendarSupportedComponentSet(t *testing.T) {
+	const body = `<?xml version="1.0" encoding="UTF-8"?>
+<B:mkcalendar xmlns:B="urn:ietf:params:xml:ns:caldav"><A:set xmlns:A="DAV:"><A:prop>
+<A:displayname>Tasks</A:displayname>
+<B:supported-calendar-component-set><B:comp name="%s"/></B:supported-calendar-component-set>
+</A:prop></A:set></B:mkcalendar>`
+	for _, tc := range []struct {
+		comp   string
+		status int
+	}{
+		{"VTODO", 409},
+		{"VEVENT", 201},
+	} {
+		var created []Calendar
+		handler := Handler{Backend: createRecorder{testBackend: testBackend{}, created: &created}}
+		req := httptest.NewRequest("MKCALENDAR", "/user/calendars/new/", strings.NewReader(fmt.Sprintf(body, tc.comp)))
+		req.Header.Set("Content-Type", "text/xml")
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, req)
+		if w.Code != tc.status {
+			t.Errorf("%s: status %d, want %d: %s", tc.comp, w.Code, tc.status, w.Body.String())
+		}
+		if len(created) != 1 || len(created[0].SupportedComponentSet) != 1 || created[0].SupportedComponentSet[0] != tc.comp {
+			t.Errorf("%s: backend saw %+v", tc.comp, created)
+		}
+		if tc.status == 409 && !strings.Contains(w.Body.String(), "supported-calendar-component") {
+			t.Errorf("%s: no precondition in %s", tc.comp, w.Body.String())
+		}
+	}
+}
