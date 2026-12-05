@@ -264,3 +264,51 @@ func TestFindCalendarsColor(t *testing.T) {
 		}
 	}
 }
+
+// deleteRecorder is the test backend, noting the objects it is asked to delete.
+type deleteRecorder struct {
+	testBackend
+	deleted *[]string
+}
+
+func (d deleteRecorder) DeleteCalendarObject(ctx context.Context, path string) error {
+	*d.deleted = append(*d.deleted, path)
+	return nil
+}
+
+// A DELETE that names the ETag the client last read is refused once the object has changed, as
+// a PUT is: the backend's delete takes no conditions, so the handler checks them.
+func TestDeleteCalendarObjectIfMatch(t *testing.T) {
+	const path = "/user/calendars/a/event.ics"
+	var deleted []string
+	handler := Handler{Backend: deleteRecorder{
+		testBackend: testBackend{
+			calendars: []Calendar{{Path: "/user/calendars/a/"}},
+			objectMap: map[string][]CalendarObject{
+				"/user/calendars/a/": {{Path: path, ETag: "current"}},
+			},
+		},
+		deleted: &deleted,
+	}}
+	for _, tc := range []struct {
+		ifMatch string
+		status  int
+		deletes bool
+	}{
+		{`"stale"`, 412, false},
+		{`"current"`, 204, true},
+		{`*`, 204, true},
+		{"", 204, true},
+	} {
+		deleted = nil
+		req := httptest.NewRequest("DELETE", path, nil)
+		if tc.ifMatch != "" {
+			req.Header.Set("If-Match", tc.ifMatch)
+		}
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, req)
+		if w.Code != tc.status || (len(deleted) == 1) != tc.deletes {
+			t.Errorf("If-Match %q: status %d, deleted %v; want %d, deleted %v", tc.ifMatch, w.Code, deleted, tc.status, tc.deletes)
+		}
+	}
+}
