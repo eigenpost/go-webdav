@@ -194,6 +194,16 @@ func TestPropPatchCalendar(t *testing.T) {
 		t.Fatalf("status %d, updated %+v, response:\n%s", code, b.updated, resp)
 	}
 
+	// What an iPhone sends after reordering its calendars.
+	const order = `<d:propertyupdate xmlns:d="DAV:" xmlns:a="http://apple.com/ns/ical/">
+  <d:set><d:prop><a:calendar-order>3</a:calendar-order></d:prop></d:set>
+</d:propertyupdate>`
+	b = newSyncBackend()
+	code, resp = serve(t, b, "PROPPATCH", "/user/calendars/a/", order)
+	if code != http.StatusMultiStatus || b.updated == nil || b.updated.Order != "3" || strings.Contains(resp, "403") {
+		t.Fatalf("order: status %d, updated %+v, response:\n%s", code, b.updated, resp)
+	}
+
 	const mixed = `<d:propertyupdate xmlns:d="DAV:" xmlns:x="urn:example">
   <d:set><d:prop><d:displayname>Renamed</d:displayname><x:other>1</x:other></d:prop></d:set>
 </d:propertyupdate>`
