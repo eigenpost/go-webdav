@@ -66,6 +66,12 @@ END:VCARD`)
 			want:  []AddressObject{alice, bob, carla},
 		},
 		{
+			name:  "empty-filter-query",
+			query: &AddressBookQuery{DataRequest: AddressDataRequest{AllProp: true}},
+			addrs: []AddressObject{alice, bob, carla},
+			want:  []AddressObject{alice, bob, carla},
+		},
+		{
 			name: "no-limit-query",
 			query: &AddressBookQuery{
 				DataRequest: AddressDataRequest{
