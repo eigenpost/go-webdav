@@ -33,6 +33,11 @@ type AddressBook struct {
 	// The client sets it when the server reports a
 	// DAV:current-user-privilege-set that doesn't grant DAV:write.
 	ReadOnly bool
+	// SyncToken changes whenever the address book or one of its objects
+	// changes. When set, the server reports it as DAV:sync-token and as the
+	// calendarserver.org getctag clients poll. Backends implementing
+	// SyncBackend accept it back in a sync-collection REPORT.
+	SyncToken string
 }
 
 func (ab *AddressBook) SupportsAddressData(contentType, version string) bool {

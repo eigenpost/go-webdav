@@ -76,6 +76,11 @@ func Match(query *AddressBookQuery, ao *AddressObject) (matched bool, err error)
 		return false, fmt.Errorf("unknown query filter test %q", query.FilterTest)
 
 	case FilterAnyOf, "":
+		// An empty filter matches every object (RFC 6352 section 10.5), as a
+		// client listing a whole address book sends it.
+		if len(query.PropFilters) == 0 {
+			return true, nil
+		}
 		for _, prop := range query.PropFilters {
 			ok, err := matchPropFilter(prop, ao)
 			if err != nil {

@@ -94,8 +94,10 @@ func (h *Handler) handleReport(w http.ResponseWriter, r *http.Request) error {
 		return h.handleQuery(r, w, report.Query)
 	} else if report.Multiget != nil {
 		return h.handleMultiget(r.Context(), w, report.Multiget)
+	} else if report.SyncCollection != nil {
+		return h.handleSyncCollection(r, w, report.SyncCollection)
 	}
-	return internal.HTTPErrorf(http.StatusBadRequest, "carddav: expected addressbook-query or addressbook-multiget element in REPORT request")
+	return internal.HTTPErrorf(http.StatusBadRequest, "carddav: expected addressbook-query, addressbook-multiget or sync-collection element in REPORT request")
 }
 
 func decodePropFilter(el *propFilter) (*PropFilter, error) {
@@ -284,7 +286,7 @@ func (b *backend) Options(r *http.Request) (caps []string, allow []string, err e
 	if b.resourceTypeAtPath(r.URL.Path) != resourceTypeAddressObject {
 		// Note: some clients assume the address book is read-only when
 		// DELETE/MKCOL are missing
-		return caps, []string{http.MethodOptions, "PROPFIND", "REPORT", "DELETE", "MKCOL"}, nil
+		return caps, []string{http.MethodOptions, "PROPFIND", "PROPPATCH", "REPORT", "DELETE", "MKCOL"}, nil
 	}
 
 	var dataReq AddressDataRequest
@@ -516,6 +518,8 @@ func (b *backend) propFindAddressBook(ctx context.Context, propfind *internal.Pr
 		})
 	}
 
+	b.syncProps(ab, props)
+
 	return internal.NewPropFindResponse(ab.Path, propfind, props)
 }
 
@@ -605,6 +609,10 @@ func (b *backend) propFindAllAddressObjects(ctx context.Context, propfind *inter
 }
 
 func (b *backend) PropPatch(r *http.Request, update *internal.PropertyUpdate) (*internal.Response, error) {
+	if updater, ok := b.Backend.(AddressBookUpdater); ok && b.resourceTypeAtPath(r.URL.Path) == resourceTypeAddressBook {
+		return b.propPatchAddressBook(r, update, updater)
+	}
+
 	homeSetPath, err := b.Backend.AddressBookHomeSetPath(r.Context())
 	if err != nil {
 		return nil, err
@@ -695,6 +703,19 @@ func (b *backend) Delete(r *http.Request) error {
 	case resourceTypeAddressBook:
 		return b.Backend.DeleteAddressBook(r.Context(), r.URL.Path)
 	case resourceTypeAddressObject:
+		// The backend's delete takes no conditions, so a client deleting the copy it last read is
+		// checked here: without it, a change made by another client in between would be lost.
+		if ifMatch := webdav.ConditionalMatch(r.Header.Get("If-Match")); ifMatch.IsSet() {
+			ao, err := b.Backend.GetAddressObject(r.Context(), r.URL.Path, &AddressDataRequest{})
+			if err != nil {
+				return err
+			}
+			if ok, err := ifMatch.MatchETag(ao.ETag); err != nil {
+				return internal.HTTPErrorf(http.StatusBadRequest, "carddav: invalid If-Match header: %v", err)
+			} else if !ok {
+				return internal.HTTPErrorf(http.StatusPreconditionFailed, "carddav: If-Match does not match the current ETag")
+			}
+		}
 		return b.Backend.DeleteAddressObject(r.Context(), r.URL.Path)
 	}
 	return internal.HTTPErrorf(http.StatusForbidden, "carddav: cannot delete resource at given location")
